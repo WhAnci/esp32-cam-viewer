@@ -1,16 +1,37 @@
-# React + Vite
+# esp32-cam-viewer
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+S3에 저장된 ESP32-CAM 촬영 사진을 보고 관리하는 웹 뷰어입니다.
 
-Currently, two official plugins are available:
+**[사이트 열기](https://esp32-cam-viewer.vercel.app)**
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## 구조
 
-## React Compiler
+```
+브라우저 → /api/images (Vercel 함수) → S3
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+AWS 키는 서버 함수에서만 사용합니다. 브라우저는 1시간 동안 유효한 사진 주소만 받습니다. 목록은 누구나 볼 수 있고, 삭제하려면 관리자 비밀번호가 필요합니다.
 
-## Expanding the ESLint configuration
+## 환경 변수
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+[.env.example](.env.example)을 참고해 Vercel 프로젝트에 설정합니다.
+
+| 이름 | 설명 |
+| --- | --- |
+| `S3_REGION` | 버킷 리전 |
+| `S3_BUCKET_NAME` | 버킷 이름 |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 이 앱 전용 IAM 사용자의 키 |
+| `ADMIN_PASSWORD` | 삭제할 때 입력하는 비밀번호. 비워 두면 삭제가 꺼집니다. |
+
+`VITE_`로 시작하는 변수는 브라우저에 공개되므로 비밀값에 쓰지 마세요.
+
+IAM 사용자에는 해당 버킷의 `s3:ListBucket`과 객체의 `s3:GetObject`, `s3:DeleteObject` 권한만 주면 됩니다.
+
+## 개발
+
+```bash
+npm install
+npx vercel dev   # 화면과 API를 함께 실행
+npm test         # API 테스트
+npm run lint
+```

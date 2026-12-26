@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   RefreshCw,
   Download,
@@ -10,13 +10,6 @@ import {
   Settings,
   Zap,
 } from 'lucide-react';
-import {
-  S3Client,
-  ListObjectsV2Command,
-  DeleteObjectCommand,
-  GetObjectCommand,
-} from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 // 파일 크기 포맷팅 함수
 const formatFileSize = (bytes) => {
@@ -75,38 +68,16 @@ export default function S3ImageViewer() {
     total: 0,
   });
 
-  // S3 클라이언트 설정
-  const s3Client = useMemo(
-    () =>
-      new S3Client({
-        region: import.meta.env.VITE_AWS_REGION,
-        credentials: {
-          accessKeyId: import.meta.env.VITE_AWS_ACCESS_KEY_ID,
-          secretAccessKey: import.meta.env.VITE_AWS_SECRET_ACCESS_KEY,
-        },
-      }),
-    []
-  );
-
-  const bucketName = import.meta.env.VITE_AWS_BUCKET_NAME;
+  // 삭제할 때 한 번 입력받아 새로고침 전까지만 기억
+  const adminPassword = useRef(null);
 
   // S3에서 이미지 목록 가져오기
   const loadImagesFromS3 = async () => {
     setError(null);
     try {
-      let ContinuationToken = undefined;
-      const allItems = [];
-      do {
-        const command = new ListObjectsV2Command({
-          Bucket: bucketName,
-          ContinuationToken,
-        });
-        const response = await s3Client.send(command);
-        if (response.Contents?.length) {
-          allItems.push(...response.Contents);
-        }
-        ContinuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
-      } while (ContinuationToken);
+      const response = await fetch('/api/images');
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const { images: allItems } = await response.json();
 
       if (!allItems.length) {
         setImages([getDemoImage()]);
@@ -114,28 +85,14 @@ export default function S3ImageViewer() {
         return;
       }
 
-      const imagePromises = allItems
-        .filter((item) => {
-          const key = (item.Key || '').toLowerCase();
-          return key.endsWith('.jpg') || key.endsWith('.jpeg');
-        })
-        .map(async (item) => {
-          const getCommand = new GetObjectCommand({
-            Bucket: bucketName,
-            Key: item.Key,
-          });
-          const url = await getSignedUrl(s3Client, getCommand, { expiresIn: 3600 });
-          return {
-            id: item.Key,
-            key: item.Key,
-            url,
-            name: item.Key.split('/').pop(),
-            timestamp: item.LastModified,
-            size: formatFileSize(item.Size),
-          };
-        });
-
-      const imageList = await Promise.all(imagePromises);
+      const imageList = allItems.map((item) => ({
+        id: item.key,
+        key: item.key,
+        url: item.url,
+        name: item.key.split('/').pop(),
+        timestamp: new Date(item.timestamp),
+        size: formatFileSize(item.size),
+      }));
       imageList.sort((a, b) => b.timestamp - a.timestamp);
       setImages([getDemoImage(), ...imageList]);
 
@@ -173,32 +130,54 @@ export default function S3ImageViewer() {
     } catch (err) { alert('다운로드 실패'); }
   };
 
+  const askPassword = () => {
+    adminPassword.current ??= prompt('관리자 비밀번호를 입력하세요.') || null;
+    return adminPassword.current !== null;
+  };
+
+  const deleteImage = async (key) => {
+    const response = await fetch('/api/images', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, password: adminPassword.current }),
+    });
+    if (response.ok) return;
+    if (response.status === 401) {
+      adminPassword.current = null;
+      throw new Error('비밀번호가 맞지 않습니다.');
+    }
+    if (response.status === 503) throw new Error('삭제 기능이 설정되지 않았습니다.');
+    throw new Error('서버에서 삭제하지 못했습니다.');
+  };
+
   const handleDelete = async (img) => {
     if (img.isDemo) {
       alert('기본 데모 이미지는 삭제할 수 없습니다.');
       return;
     }
     if (!confirm(`"${img.name}" 파일을 삭제하시겠습니까?`)) return;
+    if (!askPassword()) return;
     try {
       setIsLoading(true);
-      await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: img.key }));
+      await deleteImage(img.key);
       setSelectedImage(null);
       await loadImagesFromS3();
-    } catch (e) { alert('삭제 실패'); }
+    } catch (e) { alert(`삭제 실패: ${e.message}`); }
     finally { setIsLoading(false); }
   };
 
   const deleteAllImages = async () => {
     if (!confirm('사진을 전체 삭제하시겠습니까?')) return;
+    if (!askPassword()) return;
     try {
       setIsDeletingAll(true);
       setIsLoading(true);
       for (const img of images.filter((item) => !item.isDemo)) {
-        await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: img.key }));
+        await deleteImage(img.key);
       }
       alert('전체 삭제 완료');
       await loadImagesFromS3();
-    } catch (e) { alert('전체 삭제 실패'); }
+    } catch (e) { alert(`전체 삭제 실패: ${e.message}`); }
     finally { setIsDeletingAll(false); setIsLoading(false); }
   };
 
